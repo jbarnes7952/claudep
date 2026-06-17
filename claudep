@@ -473,9 +473,10 @@ run_profile() {
 }
 
 # ---------- dependency check ----------
+# fzf is only needed for the interactive picker, which guards itself (pick_profile,
+# and the clone fallback) — so it's not required here.
 check_deps() {
   command -v claude >/dev/null 2>&1 || die "'claude' not found on PATH"
-  command -v fzf    >/dev/null 2>&1 || warn "'fzf' not found — picker disabled; pass a profile name"
 }
 
 # ---------- dispatch ----------
