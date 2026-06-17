@@ -16,7 +16,11 @@ The entire program is **`claudep`** (one file). There is no build step.
 
 - `$CLAUDE_PROFILE_DIR` (default `~/.claude_profiles`) — profiles root. Each profile is
   a subdirectory used directly as `CLAUDE_CONFIG_DIR`.
-- `$CLAUDE_PROFILE_DIR/.default` — one-line file holding the default profile name.
+- `$CLAUDE_PROFILE` — per-shell default profile name. There is **no** on-disk default
+  file; `get_default` reads this env var. `set`/`unset` print shell code (`export`/
+  `unset`) on stdout, and the `shell-init` wrapper `eval`s it so the parent shell
+  updates (a subprocess can't mutate its parent's environment). Bare `claudep` with
+  `CLAUDE_PROFILE` unset and no name falls back to launching `$CLAUDE_CONFIG_DIR_MAIN`.
 - `$CLAUDE_CONFIG_DIR_MAIN` (default `~/.claude`) — seed source for "main config".
 - Launch is `exec env CLAUDE_CONFIG_DIR=<dir> claude <forwarded args>`.
 
@@ -68,9 +72,12 @@ bash -n ./claudep                         # syntax check
 printf '1\n'   | ./claudep create empty   # seed: empty
 printf '2\nN\n'| ./claudep create main    # seed: main config, no creds
 ./claudep list
-./claudep set empty
-./claudep -n                              # dry-run default
+./claudep set empty                       # prints `export CLAUDE_PROFILE=empty`
+eval "$(./claudep set empty)"             # actually set it for this shell
+./claudep -n                              # dry-run launch CLAUDE_PROFILE
+CLAUDE_PROFILE= ./claudep -n              # dry-run with none set -> main config
 ./claudep -n main --resume                # dry-run + passthrough
+./claudep shell-init bash                 # print the set/unset wrapper
 ./claudep rename empty work
 printf 'y\n'   | ./claudep delete work
 rm -rf "$(dirname "$CLAUDE_PROFILE_DIR")"

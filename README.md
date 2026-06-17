@@ -76,7 +76,7 @@ claudep completions bash > ~/.local/share/bash-completion/completions/claudep
 ### Launch
 
 ```bash
-claudep                  # launch the default profile, or open the picker if none is set
+claudep                  # launch $CLAUDE_PROFILE, or the main config if it's unset
 claudep <name>           # launch a specific profile
 claudep -p, --pick       # always open the fzf picker, then launch
 claudep <name> --resume  # extra args are forwarded to claude
@@ -88,15 +88,32 @@ claudep -n, --dry-run    # print the command instead of launching (handy for tes
 
 ```bash
 claudep create|new <name>      # create a profile (prompts for a seed source)
-claudep set <name>             # set the default profile
-claudep unset                  # clear the default profile
+claudep set <name>             # set this shell's default profile (CLAUDE_PROFILE)
+claudep unset                  # clear this shell's default profile
 claudep list|ls                # list profiles ( * = default, -> = active )
 claudep delete|rm <name>       # delete a profile (asks to confirm)
 claudep rename|mv <old> <new>  # rename a profile
 claudep current                # show the active/default profile
 claudep path [<name>]          # print a profile's directory (default if omitted)
+claudep shell-init [SHELL]     # print the shell wrapper that powers set/unset
 claudep help                   # full help
 ```
+
+### Default profile (per shell)
+
+The default profile is **per-shell**, held in the `CLAUDE_PROFILE` environment
+variable — so different terminals can default to different profiles at once. Because a
+subprocess can't change its parent shell's environment, `set`/`unset` work through a
+small shell wrapper. Add this to your `~/.bashrc` or `~/.zshrc`:
+
+```bash
+eval "$(claudep shell-init)"
+```
+
+Then `claudep set <name>` and `claudep unset` update `CLAUDE_PROFILE` in your current
+shell. Without the wrapper, `claudep set <name>` just prints `export CLAUDE_PROFILE=<name>`
+for you to `eval` or copy. Running bare `claudep` with `CLAUDE_PROFILE` unset launches the
+main config (`~/.claude`).
 
 ### Creating a profile
 
@@ -132,15 +149,17 @@ Copied (when present): `settings.json`, `settings.local.json`, `statusline.sh`,
 
 - Profiles live under `$CLAUDE_PROFILE_DIR` (default `~/.claude_profiles`); each profile
   is a subdirectory used directly as `CLAUDE_CONFIG_DIR`.
-- The default profile is recorded in `$CLAUDE_PROFILE_DIR/.default` (a one-line file).
+- The default profile is per-shell, held in the `CLAUDE_PROFILE` env var (see above);
+  there's no shared on-disk default, so each terminal can run a different profile.
 - Launching runs: `exec env CLAUDE_CONFIG_DIR=<profile dir> claude <forwarded args>`.
 
 ## Configuration
 
-| Variable                 | Default              | Purpose                          |
-| ------------------------ | -------------------- | -------------------------------- |
-| `CLAUDE_PROFILE_DIR`     | `~/.claude_profiles` | Where profiles are stored        |
-| `CLAUDE_CONFIG_DIR_MAIN` | `~/.claude`          | Seed source for "main config"    |
+| Variable                 | Default              | Purpose                                  |
+| ------------------------ | -------------------- | ---------------------------------------- |
+| `CLAUDE_PROFILE`         | _(unset)_            | Default profile name for the current shell |
+| `CLAUDE_PROFILE_DIR`     | `~/.claude_profiles` | Where profiles are stored                |
+| `CLAUDE_CONFIG_DIR_MAIN` | `~/.claude`          | Seed source for "main config"            |
 
 ## License
 

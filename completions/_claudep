@@ -51,6 +51,7 @@ _claudep() {
         'current:show the active/default profile'
         'path:print a profile directory'
         'completions:print shell completion (bash|zsh)'
+        'shell-init:print shell wrapper for set/unset (bash|zsh)'
         'help:show help'
       )
       _describe -t commands 'claudep command' cmds
@@ -58,7 +59,7 @@ _claudep() {
       ;;
     args)
       case $words[1] in
-        completions)
+        completions|shell-init)
           (( CURRENT == 2 )) && _values 'shell' bash zsh
           ;;
         set|delete|rm)

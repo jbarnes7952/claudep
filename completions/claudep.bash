@@ -31,7 +31,7 @@ _claudep() {
     cword=$COMP_CWORD
   fi
 
-  local cmds="create new set unset list ls delete rm rename mv current path completions help"
+  local cmds="create new set unset list ls delete rm rename mv current path completions shell-init help"
   local flags="-p --pick -n --dry-run -h --help"
 
   # Find the first non-flag word (the subcommand or profile name) and its index.
@@ -63,7 +63,7 @@ _claudep() {
     rename|mv)
       (( operand == 1 )) && COMPREPLY=( $(compgen -W "$(_claudep_profiles)" -- "$cur") )
       ;;
-    completions)
+    completions|shell-init)
       (( operand == 1 )) && COMPREPLY=( $(compgen -W "bash zsh" -- "$cur") )
       ;;
     create|new|unset|list|ls|current|help)

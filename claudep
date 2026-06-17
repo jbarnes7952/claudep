@@ -10,7 +10,8 @@ set -euo pipefail
 
 PROFILES_DIR="${CLAUDE_PROFILE_DIR:-$HOME/.claude_profiles}"
 MAIN_CONFIG="${CLAUDE_CONFIG_DIR_MAIN:-$HOME/.claude}"
-DEFAULT_FILE="$PROFILES_DIR/.default"
+# The default profile is per-shell, held in the CLAUDE_PROFILE env var (set via
+# `claudep set` + the shell-init wrapper) — not a shared on-disk file.
 
 # Files/dirs copied when seeding from an existing config (missing ones skipped).
 # Covers config + all user customization: agents, skills, commands, plugins, etc.
@@ -32,7 +33,7 @@ usage() {
 claudep — Claude profile launcher/manager
 
 LAUNCH
-  claudep                 launch the default profile, or open the picker if none
+  claudep                 launch $CLAUDE_PROFILE, or the main config if unset
   claudep <name>          launch a specific profile
   claudep -p, --pick      always open the fzf picker, then launch
   claudep [<name>] -- ... forward args after -- to claude
@@ -41,17 +42,23 @@ LAUNCH
 
 MANAGE
   claudep create|new <name>     create a profile (prompts for seed source)
-  claudep set <name>            set the default profile
-  claudep unset                 clear the default profile
+  claudep set <name>            set this shell's default profile (CLAUDE_PROFILE)
+  claudep unset                 clear this shell's default profile
   claudep list|ls               list profiles ( * default, -> active )
   claudep delete|rm <name>      delete a profile (asks to confirm)
   claudep rename|mv <old> <new> rename a profile
   claudep current               show the active/default profile
   claudep path [<name>]         print a profile's directory (default if omitted)
   claudep completions [SHELL]   print shell completion (bash|zsh; defaults to $SHELL)
+  claudep shell-init [SHELL]    print shell wrapper that makes `set`/`unset` work
   claudep help|-h|--help        this help
 
+The default profile is per-shell, held in CLAUDE_PROFILE. For `set`/`unset` to
+update your current shell, add to your ~/.bashrc or ~/.zshrc:
+  eval "$(claudep shell-init)"
+
 ENV
+  CLAUDE_PROFILE         default profile name for this shell (set via `set`)
   CLAUDE_PROFILE_DIR     profiles root   (default ~/.claude_profiles)
   CLAUDE_CONFIG_DIR_MAIN seed source     (default ~/.claude)
 EOF
@@ -68,7 +75,7 @@ validate_name() {
 profile_dir()    { printf '%s/%s' "$PROFILES_DIR" "$1"; }
 profile_exists() { [[ -d "$(profile_dir "$1")" ]]; }
 
-get_default() { [[ -f "$DEFAULT_FILE" ]] && cat "$DEFAULT_FILE" || true; }
+get_default() { printf '%s' "${CLAUDE_PROFILE:-}"; }
 
 list_names() {
   [[ -d "$PROFILES_DIR" ]] || return 0
@@ -96,17 +103,18 @@ list_profiles() {
   done <<< "$names"
 }
 
+# `set`/`unset` print shell code on stdout; the shell-init wrapper evals it so the
+# parent shell's CLAUDE_PROFILE updates (a subprocess can't change it directly).
 set_default() {
   local name="${1:-}"; validate_name "$name"
   profile_exists "$name" || die "no such profile: $name"
-  mkdir -p "$PROFILES_DIR"
-  printf '%s\n' "$name" > "$DEFAULT_FILE"
-  info "default profile set to '$name'"
+  printf 'export CLAUDE_PROFILE=%q\n' "$name"
+  info "default profile set to '$name' for this shell"
 }
 
 unset_default() {
-  rm -f "$DEFAULT_FILE"
-  info "default profile cleared"
+  printf 'unset CLAUDE_PROFILE\n'
+  info "default profile cleared for this shell"
 }
 
 current_profile() {
@@ -119,13 +127,13 @@ current_profile() {
   if [[ -n "$def" ]]; then
     printf 'default: %s  (%s)\n' "$def" "$(profile_dir "$def")"
   else
-    printf 'default: (none)\n'
+    printf 'default: (none — CLAUDE_PROFILE not set)\n'
   fi
 }
 
 profile_path() {
   local name="${1:-$(get_default)}"
-  [[ -n "$name" ]] || die "no default profile set; pass a name"
+  [[ -n "$name" ]] || die "no profile given and CLAUDE_PROFILE not set; pass a name"
   validate_name "$name"
   profile_exists "$name" || die "no such profile: $name"
   printf '%s\n' "$(profile_dir "$name")"
@@ -139,7 +147,8 @@ delete_profile() {
   local ans; read -r ans
   [[ "$ans" =~ ^[Yy]$ ]] || { info "aborted"; return 0; }
   rm -rf "$dir"
-  [[ "$(get_default)" == "$name" ]] && unset_default
+  [[ "$(get_default)" == "$name" ]] && \
+    warn "CLAUDE_PROFILE still points to deleted '$name' — run: claudep unset"
   info "deleted '$name'"
 }
 
@@ -149,7 +158,8 @@ rename_profile() {
   profile_exists "$old" || die "no such profile: $old"
   ! profile_exists "$new" || die "profile already exists: $new"
   mv "$(profile_dir "$old")" "$(profile_dir "$new")"
-  [[ "$(get_default)" == "$old" ]] && printf '%s\n' "$new" > "$DEFAULT_FILE"
+  [[ "$(get_default)" == "$old" ]] && \
+    warn "CLAUDE_PROFILE still points to old name '$old' — run: claudep set $new"
   info "renamed '$old' -> '$new'"
 }
 
@@ -273,6 +283,7 @@ _claudep() {
         'current:show the active/default profile'
         'path:print a profile directory'
         'completions:print shell completion (bash|zsh)'
+        'shell-init:print shell wrapper for set/unset (bash|zsh)'
         'help:show help'
       )
       _describe -t commands 'claudep command' cmds
@@ -280,7 +291,7 @@ _claudep() {
       ;;
     args)
       case $words[1] in
-        completions)
+        completions|shell-init)
           (( CURRENT == 2 )) && _values 'shell' bash zsh
           ;;
         set|delete|rm)
@@ -341,7 +352,7 @@ _claudep() {
     cword=$COMP_CWORD
   fi
 
-  local cmds="create new set unset list ls delete rm rename mv current path completions help"
+  local cmds="create new set unset list ls delete rm rename mv current path completions shell-init help"
   local flags="-p --pick -n --dry-run -h --help"
 
   # Find the first non-flag word (the subcommand or profile name) and its index.
@@ -373,7 +384,7 @@ _claudep() {
     rename|mv)
       (( operand == 1 )) && COMPREPLY=( $(compgen -W "$(_claudep_profiles)" -- "$cur") )
       ;;
-    completions)
+    completions|shell-init)
       (( operand == 1 )) && COMPREPLY=( $(compgen -W "bash zsh" -- "$cur") )
       ;;
     create|new|unset|list|ls|current|help)
@@ -402,6 +413,35 @@ completions_cmd() {
     bash) print_completion_bash ;;
     "")   die "could not detect shell; usage: claudep completions [bash|zsh]" ;;
     *)    die "unsupported shell: $shell (usage: claudep completions [bash|zsh])" ;;
+  esac
+}
+
+# ---------- shell integration ----------
+# The wrapper is POSIX-compatible, so the same text works for bash and zsh.
+print_shell_init() {
+  cat <<'INIT_EOF'
+# claudep shell integration. Add to your ~/.bashrc or ~/.zshrc:
+#     eval "$(claudep shell-init)"
+# This makes `claudep set <name>` / `claudep unset` update CLAUDE_PROFILE in the
+# current shell. Every other subcommand passes straight through to the binary.
+claudep() {
+  case "${1:-}" in
+    set|unset)
+      local _out
+      _out="$(command claudep "$@")" || return   # binary validates; bail on error
+      eval "$_out"
+      ;;
+    *) command claudep "$@" ;;
+  esac
+}
+INIT_EOF
+}
+
+shell_init_cmd() {
+  local shell="${1:-}"
+  case "$shell" in
+    ""|bash|zsh) print_shell_init ;;
+    *) die "unsupported shell: $shell (usage: claudep shell-init [bash|zsh])" ;;
   esac
 }
 
@@ -445,33 +485,37 @@ run_profile() {
     esac
   done
 
+  if [[ -z "$name" && $pick -eq 1 ]]; then
+    name="$(pick_profile)" || exit 1
+    [[ -n "$name" ]] || { info "no profile selected"; exit 1; }
+  fi
+  [[ -n "$name" ]] || name="$(get_default)"   # CLAUDE_PROFILE, if set
+
+  local dir
   if [[ -z "$name" ]]; then
-    if [[ $pick -eq 0 ]]; then
-      name="$(get_default)"
+    # No name, no -p, no CLAUDE_PROFILE: fall back to the main config.
+    warn "no profile selected (CLAUDE_PROFILE not set)"
+    info "launching main config ($MAIN_CONFIG)"
+    dir="$MAIN_CONFIG"
+  else
+    validate_name "$name"
+    if ! profile_exists "$name"; then
+      err "no such profile: $name"
+      printf 'Create it now? [y/N] ' >&2
+      local ans; read -r ans
+      [[ "$ans" =~ ^[Yy]$ ]] || exit 1
+      create_profile "$name"
     fi
-    if [[ -z "$name" ]]; then
-      name="$(pick_profile)" || exit 1
-      [[ -n "$name" ]] || { info "no profile selected"; exit 1; }
-    fi
+    dir="$(profile_dir "$name")"
   fi
 
-  validate_name "$name"
-  if ! profile_exists "$name"; then
-    err "no such profile: $name"
-    printf 'Create it now? [y/N] ' >&2
-    local ans; read -r ans
-    [[ "$ans" =~ ^[Yy]$ ]] || exit 1
-    create_profile "$name"
-  fi
-
-  local dir; dir="$(profile_dir "$name")"
   if [[ $DRY_RUN -eq 1 ]]; then
     printf 'CLAUDE_CONFIG_DIR=%q claude' "$dir"
     local a; for a in ${forward[@]+"${forward[@]}"}; do printf ' %q' "$a"; done
     printf '\n'
     exit 0
   fi
-  info "launching profile '$name'"
+  [[ -n "$name" ]] && info "launching profile '$name'"
   exec env CLAUDE_CONFIG_DIR="$dir" claude ${forward[@]+"${forward[@]}"}
 }
 
@@ -504,6 +548,7 @@ main() {
     current)       shift; current_profile ;;
     path)          shift; profile_path "$@" ;;
     completions)   shift; completions_cmd "$@" ;;
+    shell-init)    shift; shell_init_cmd "$@" ;;
     help|-h|--help) usage ;;
     *)             check_deps; run_profile "$@" ;;
   esac
