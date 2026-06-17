@@ -25,6 +25,12 @@ The entire program is **`claudep`** (one file). There is no build step.
 - **Bash, `set -euo pipefail`.** Keep it POSIX-friendly bash; no extra runtime deps
   beyond `fzf` (picker, optional) and `claude`.
 - **Single file.** Don't split into multiple scripts unless it grows substantially.
+- **Target macOS bash 3.2 + BSD `find`.** The shebang is `/usr/bin/env bash`, which on
+  macOS is bash 3.2.57 — not the GNU/bash-4 you may have on PATH. Two recurring traps:
+  (1) under `set -u`, expanding an *empty* array as `"${arr[@]}"` throws `unbound
+  variable` in 3.2 — always use `${arr[@]+"${arr[@]}"}`; (2) `find` is BSD `/usr/bin/find`,
+  which lacks GNU-only flags like `-printf` — prefer `-exec basename {} \;` and other
+  POSIX-portable primaries.
 - **User-facing output goes to stderr** via the `info`/`warn`/`err`/`die` helpers, so
   that machine-readable output (e.g. `path`, `--dry-run`) stays clean on stdout.
 - **Validate profile names** with `validate_name` (allow `[A-Za-z0-9._-]`, reject `/`,
@@ -72,6 +78,12 @@ rm -rf "$(dirname "$CLAUDE_PROFILE_DIR")"
 
 Always `bash -n ./claudep` after edits, and run a dry-run launch — never let a test
 touch `~/.claude` or `~/.claude_profiles`.
+
+Run tests with the **real runtime shell**, `/bin/bash` (3.2.57 on macOS), not a
+GNU/bash-4 build that may shadow it on PATH — bash 3.2 is stricter about empty-array
+expansion under `set -u`, and `find` resolves to BSD `/usr/bin/find` (no `-printf`).
+Cover the no-arg launch (`./claudep` with a default set), since an empty passthrough
+array is exactly what triggers the 3.2 `unbound variable` trap.
 
 ## Completions
 
