@@ -50,6 +50,7 @@ _claudep() {
         'mv:rename a profile (alias of rename)'
         'current:show the active/default profile'
         'path:print a profile directory'
+        'inspect:list a profile'\''s skills, agents, MCP servers, plugins'
         'completions:print shell completion (bash|zsh)'
         'shell-init:print shell wrapper for set/unset (bash|zsh)'
         'help:show help'
@@ -67,6 +68,13 @@ _claudep() {
           ;;
         path)
           (( CURRENT == 2 )) && _claudep_profiles   # optional profile arg
+          ;;
+        inspect)
+          if [[ $words[CURRENT] == -* ]]; then
+            _values 'flag' '--json' '--expand-plugins'
+          else
+            _claudep_profiles
+          fi
           ;;
         rename|mv)
           (( CURRENT == 2 )) && _claudep_profiles   # old name; new name is free text

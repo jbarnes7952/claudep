@@ -49,6 +49,8 @@ MANAGE
   claudep rename|mv <old> <new> rename a profile
   claudep current               show the active/default profile
   claudep path [<name>]         print a profile's directory (default if omitted)
+  claudep inspect [<name>] [--json] [--expand-plugins]
+                                list a profile's skills, agents, MCP servers, plugins
   claudep completions [SHELL]   print shell completion (bash|zsh; defaults to $SHELL)
   claudep shell-init [SHELL]    print shell wrapper that makes `set`/`unset` work
   claudep help|-h|--help        this help
@@ -137,6 +139,195 @@ profile_path() {
   validate_name "$name"
   profile_exists "$name" || die "no such profile: $name"
   printf '%s\n' "$(profile_dir "$name")"
+}
+
+# ---------- inspect ----------
+# Read `field:` from a markdown file's top YAML frontmatter (best-effort, no jq).
+_md_field() {  # $1=file  $2=field
+  [[ -f "$1" ]] || return 0
+  awk -v field="$2" '
+    NR==1 && $0 != "---" { exit }                 # no frontmatter block
+    NR==1 { next }
+    $0 == "---" { exit }                          # end of frontmatter
+    index($0, field ":") == 1 {
+      val = substr($0, length(field) + 2)
+      sub(/^[ \t]+/, "", val); gsub(/^"|"$/, "", val)
+      print val; exit
+    }
+  ' "$1" 2>/dev/null
+}
+
+_truncate() { local s="$1" n="${2:-58}"; if (( ${#s} > n )); then printf '%s…' "${s:0:n-1}"; else printf '%s' "$s"; fi; }
+_count()    { [[ -n "$1" ]] || { printf '0'; return; }; printf '%s\n' "$1" | awk 'length>0{c++} END{print c+0}'; }
+
+# Installed plugins as  key<TAB>installPath  (needs jq; empty otherwise).
+_plugin_paths() {  # $1=cfg
+  command -v jq >/dev/null 2>&1 || return 0
+  local f="$1/plugins/installed_plugins.json"
+  [[ -f "$f" ]] || return 0
+  jq -r '.plugins | to_entries[] | "\(.key)\t\(.value[0].installPath // "")"' "$f" 2>/dev/null
+}
+
+# Each gatherer emits TAB-separated rows; see headers below.
+_gather_skills() {  # $1=cfg $2=expand  ->  name<TAB>description<TAB>source
+  local cfg="$1" expand="$2" d name
+  if [[ -d "$cfg/skills" ]]; then
+    for d in "$cfg/skills"/*/; do
+      [[ -d "$d" ]] || continue
+      name="$(basename "$d")"
+      printf '%s\t%s\t%s\n' "$name" "$(_md_field "$d/SKILL.md" description)" "profile"
+    done
+  fi
+  [[ "$expand" == "1" ]] || return 0
+  local key path src
+  _plugin_paths "$cfg" | while IFS=$'\t' read -r key path; do
+    [[ -n "$path" && -d "$path/skills" ]] || continue
+    src="${key%%@*}"
+    for d in "$path/skills"/*/; do
+      [[ -d "$d" ]] || continue
+      name="$(basename "$d")"
+      printf '%s\t%s\t%s\n' "$name" "$(_md_field "$d/SKILL.md" description)" "$src"
+    done
+  done
+}
+
+_gather_agents() {  # $1=cfg $2=expand  ->  name<TAB>description<TAB>source
+  local cfg="$1" expand="$2" f name
+  if [[ -d "$cfg/agents" ]]; then
+    for f in "$cfg/agents"/*.md; do
+      [[ -f "$f" ]] || continue
+      name="$(_md_field "$f" name)"; [[ -n "$name" ]] || name="$(basename "$f" .md)"
+      printf '%s\t%s\t%s\n' "$name" "$(_md_field "$f" description)" "profile"
+    done
+  fi
+  [[ "$expand" == "1" ]] || return 0
+  local key path src
+  _plugin_paths "$cfg" | while IFS=$'\t' read -r key path; do
+    [[ -n "$path" && -d "$path/agents" ]] || continue
+    src="${key%%@*}"
+    for f in "$path/agents"/*.md; do
+      [[ -f "$f" ]] || continue
+      name="$(_md_field "$f" name)"; [[ -n "$name" ]] || name="$(basename "$f" .md)"
+      printf '%s\t%s\t%s\n' "$name" "$(_md_field "$f" description)" "$src"
+    done
+  done
+}
+
+_gather_mcp() {  # $1=cfg  ->  name<TAB>type   (needs jq)
+  command -v jq >/dev/null 2>&1 || return 0
+  local cfg="$1" j
+  for j in "$cfg/.claude.json" "$cfg/.mcp.json" "$cfg/mcp.json"; do
+    [[ -f "$j" ]] || continue
+    jq -r '(.mcpServers // {}) | to_entries[] |
+      "\(.key)\t\(.value.type // (if .value.url then "http" else "stdio" end))"' "$j" 2>/dev/null
+  done | sort -u
+}
+
+_gather_plugins() {  # $1=cfg  ->  name<TAB>marketplace<TAB>version<TAB>scope   (needs jq)
+  command -v jq >/dev/null 2>&1 || return 0
+  local f="$1/plugins/installed_plugins.json"
+  [[ -f "$f" ]] || return 0
+  jq -r '.plugins | to_entries[] | (.key | split("@")) as $k |
+    "\($k[0])\t\($k[1] // "")\t\(.value[0].version // "")\t\(.value[0].scope // "")"' "$f" 2>/dev/null
+}
+
+# Render TAB-separated "name<TAB>desc<TAB>source" rows as an indented human list.
+# Split manually: `read` with a tab IFS collapses empty fields (tab is whitespace).
+_print_named() {  # rows on stdin
+  local line name desc src rest tag
+  while IFS= read -r line; do
+    [[ -n "$line" ]] || continue
+    name="${line%%$'\t'*}"; rest="${line#*$'\t'}"
+    desc="${rest%%$'\t'*}"; src="${rest##*$'\t'}"
+    tag=""; [[ -n "$src" && "$src" != "profile" ]] && tag=" [${src}]"
+    if [[ -n "$desc" ]]; then
+      printf '  %-20s — %s%s\n' "$name" "$(_truncate "$desc")" "$tag"
+    else
+      printf '  %s%s\n' "$name" "$tag"
+    fi
+  done
+}
+
+_inspect_human() {  # $1=name $2=cfg $3=expand
+  local name="$1" cfg="$2" expand="$3" skills agents mcp plugins
+  skills="$(_gather_skills "$cfg" "$expand")" || true
+  agents="$(_gather_agents "$cfg" "$expand")" || true
+  printf 'profile: %s  (%s)\n\n' "$name" "$cfg"
+
+  printf 'skills (%s):\n' "$(_count "$skills")"
+  [[ -n "$skills" ]] && printf '%s\n' "$skills" | _print_named || printf '  (none)\n'
+  printf 'agents (%s):\n' "$(_count "$agents")"
+  [[ -n "$agents" ]] && printf '%s\n' "$agents" | _print_named || printf '  (none)\n'
+
+  if command -v jq >/dev/null 2>&1; then
+    mcp="$(_gather_mcp "$cfg")" || true
+    printf 'mcp servers (%s):\n' "$(_count "$mcp")"
+    if [[ -n "$mcp" ]]; then
+      local line type
+      while IFS= read -r line; do
+        name="${line%%$'\t'*}"; type="${line##*$'\t'}"
+        printf '  %-20s (%s)\n' "$name" "$type"
+      done <<< "$mcp"
+    else printf '  (none)\n'; fi
+    plugins="$(_gather_plugins "$cfg")" || true
+    printf 'plugins (%s):\n' "$(_count "$plugins")"
+    if [[ -n "$plugins" ]]; then
+      local line mkt ver scope rest
+      while IFS= read -r line; do
+        name="${line%%$'\t'*}"; rest="${line#*$'\t'}"
+        mkt="${rest%%$'\t'*}"; rest="${rest#*$'\t'}"
+        ver="${rest%%$'\t'*}"; scope="${rest##*$'\t'}"
+        printf '  %-36s %s  (%s)\n' "$name@$mkt" "$ver" "$scope"
+      done <<< "$plugins"
+    else printf '  (none)\n'; fi
+  else
+    printf 'mcp servers:\n  (jq required — install jq to list)\n'
+    printf 'plugins:\n  (jq required — install jq to list)\n'
+  fi
+}
+
+# TAB rows on stdin -> JSON array of objects with the given keys (needs jq).
+# Field names are passed as positional args (jq exposes them as $ARGS.positional).
+_tsv_json() { jq -R -s --args '
+  split("\n") | map(select(length>0)) | map(split("\t")) |
+  map( . as $r | reduce range(0; ($ARGS.positional|length)) as $i ({}; .[$ARGS.positional[$i]] = ($r[$i] // "")) )
+' "$@"; }
+
+_inspect_json() {  # $1=name $2=cfg $3=expand  (jq guaranteed present)
+  local name="$1" cfg="$2" expand="$3"
+  local skills agents mcp plugins
+  skills="$(_gather_skills "$cfg" "$expand" | _tsv_json name description source)" || true
+  agents="$(_gather_agents "$cfg" "$expand" | _tsv_json name description source)" || true
+  mcp="$(_gather_mcp "$cfg" | _tsv_json name type)" || true
+  plugins="$(_gather_plugins "$cfg" | _tsv_json name marketplace version scope)" || true
+  jq -n --arg profile "$name" --arg dir "$cfg" \
+    --argjson skills "${skills:-[]}" --argjson agents "${agents:-[]}" \
+    --argjson mcpServers "${mcp:-[]}" --argjson plugins "${plugins:-[]}" \
+    '{profile:$profile, dir:$dir, skills:$skills, agents:$agents, mcpServers:$mcpServers, plugins:$plugins}'
+}
+
+inspect_profile() {
+  local name="" json=0 expand=0 a
+  for a in "$@"; do
+    case "$a" in
+      --json)           json=1 ;;
+      --expand-plugins) expand=1 ;;
+      -*) die "unknown flag: $a (usage: claudep inspect [<name>] [--json] [--expand-plugins])" ;;
+      *)  [[ -z "$name" ]] && name="$a" || die "unexpected argument: $a" ;;
+    esac
+  done
+  [[ -n "$name" ]] || name="$(get_default)"
+  [[ -n "$name" ]] || die "no profile given and CLAUDE_PROFILE not set; pass a name"
+  validate_name "$name"
+  profile_exists "$name" || die "no such profile: $name"
+  local cfg; cfg="$(profile_dir "$name")"
+
+  if [[ $json -eq 1 ]]; then
+    command -v jq >/dev/null 2>&1 || die "jq is required for --json output (install jq, or omit --json)"
+    _inspect_json "$name" "$cfg" "$expand"
+  else
+    _inspect_human "$name" "$cfg" "$expand"
+  fi
 }
 
 delete_profile() {
@@ -282,6 +473,7 @@ _claudep() {
         'mv:rename a profile (alias of rename)'
         'current:show the active/default profile'
         'path:print a profile directory'
+        'inspect:list a profile'\''s skills, agents, MCP servers, plugins'
         'completions:print shell completion (bash|zsh)'
         'shell-init:print shell wrapper for set/unset (bash|zsh)'
         'help:show help'
@@ -299,6 +491,13 @@ _claudep() {
           ;;
         path)
           (( CURRENT == 2 )) && _claudep_profiles   # optional profile arg
+          ;;
+        inspect)
+          if [[ $words[CURRENT] == -* ]]; then
+            _values 'flag' '--json' '--expand-plugins'
+          else
+            _claudep_profiles
+          fi
           ;;
         rename|mv)
           (( CURRENT == 2 )) && _claudep_profiles   # old name; new name is free text
@@ -352,7 +551,7 @@ _claudep() {
     cword=$COMP_CWORD
   fi
 
-  local cmds="create new set unset list ls delete rm rename mv current path completions shell-init help"
+  local cmds="create new set unset list ls delete rm rename mv current path inspect completions shell-init help"
   local flags="-p --pick -n --dry-run -h --help"
 
   # Find the first non-flag word (the subcommand or profile name) and its index.
@@ -383,6 +582,13 @@ _claudep() {
       ;;
     rename|mv)
       (( operand == 1 )) && COMPREPLY=( $(compgen -W "$(_claudep_profiles)" -- "$cur") )
+      ;;
+    inspect)
+      if [[ "$cur" == -* ]]; then
+        COMPREPLY=( $(compgen -W "--json --expand-plugins" -- "$cur") )
+      else
+        COMPREPLY=( $(compgen -W "$(_claudep_profiles)" -- "$cur") )
+      fi
       ;;
     completions|shell-init)
       (( operand == 1 )) && COMPREPLY=( $(compgen -W "bash zsh" -- "$cur") )
@@ -547,6 +753,7 @@ main() {
     rename|mv)     shift; rename_profile "$@" ;;
     current)       shift; current_profile ;;
     path)          shift; profile_path "$@" ;;
+    inspect)       shift; inspect_profile "$@" ;;
     completions)   shift; completions_cmd "$@" ;;
     shell-init)    shift; shell_init_cmd "$@" ;;
     help|-h|--help) usage ;;

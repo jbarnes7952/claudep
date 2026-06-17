@@ -22,6 +22,8 @@ enter = launch
 - `bash`
 - [`fzf`](https://github.com/junegunn/fzf) — for the interactive picker (optional; you
   can always launch a profile by name without it)
+- [`jq`](https://jqlang.github.io/jq/) — for the MCP/plugin sections of `claudep inspect`
+  (optional; required only for `inspect --json`)
 - `claude` — the Claude Code CLI, on your `PATH`
 
 ## Install
@@ -95,9 +97,25 @@ claudep delete|rm <name>       # delete a profile (asks to confirm)
 claudep rename|mv <old> <new>  # rename a profile
 claudep current                # show the active/default profile
 claudep path [<name>]          # print a profile's directory (default if omitted)
+claudep inspect [<name>]       # list a profile's skills, agents, MCP servers, plugins
 claudep shell-init [SHELL]     # print the shell wrapper that powers set/unset
 claudep help                   # full help
 ```
+
+### Inspecting a profile
+
+`claudep inspect [<name>]` shows what a profile has installed — skills, agents, MCP
+servers, and plugins (defaults to `$CLAUDE_PROFILE` like `path`):
+
+```bash
+claudep inspect work                   # human-readable summary
+claudep inspect work --json            # structured JSON (for scripting)
+claudep inspect work --expand-plugins  # also list skills/agents each plugin provides
+```
+
+Skills and agents are read straight from the profile dir (`skills/`, `agents/`). MCP
+servers and plugins live in JSON, so those sections use [`jq`](https://jqlang.github.io/jq/)
+when it's available — without `jq`, the human view notes it and `--json` errors out.
 
 ### Default profile (per shell)
 

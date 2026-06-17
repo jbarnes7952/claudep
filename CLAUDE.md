@@ -26,8 +26,10 @@ The entire program is **`claudep`** (one file). There is no build step.
 
 ## Conventions
 
-- **Bash, `set -euo pipefail`.** Keep it POSIX-friendly bash; no extra runtime deps
-  beyond `fzf` (picker, optional) and `claude`.
+- **Bash, `set -euo pipefail`.** Keep it POSIX-friendly bash; no *required* runtime deps
+  beyond `claude`. `fzf` (picker) and `jq` (`inspect`'s MCP/plugin sections, and
+  `inspect --json`) are **optional** — guard their use with `command -v` and degrade
+  gracefully when absent.
 - **Single file.** Don't split into multiple scripts unless it grows substantially.
 - **Target macOS bash 3.2 + BSD `find`.** The shebang is `/usr/bin/env bash`, which on
   macOS is bash 3.2.57 — not the GNU/bash-4 you may have on PATH. Two recurring traps:
