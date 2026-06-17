@@ -38,6 +38,23 @@ ln -s ~/repos/claudep/claudep ~/.local/bin/claudep   # symlink keeps it updatabl
 
 (Rename the file/symlink if you'd rather invoke it as something else.)
 
+### Shell integration (recommended)
+
+The default profile is per-shell, held in `$CLAUDE_PROFILE`. Because a subprocess can't
+change its parent shell's environment, `claudep set`/`unset` only *print* the
+`export`/`unset` line — a small wrapper function evaluates it so your current shell
+actually updates. Add this to your `~/.zshrc` or `~/.bashrc`:
+
+```bash
+eval "$(claudep shell-init)"
+```
+
+Then open a new shell (or `exec $SHELL`), and `claudep set <name>` / `claudep unset`
+will update `$CLAUDE_PROFILE` live. Without the wrapper everything still works — you'd
+just run `eval "$(claudep set <name>)"` yourself, or `export CLAUDE_PROFILE=<name>`
+directly. (`claudep shell-init [bash|zsh]` accepts an explicit shell; the wrapper text
+is identical for both.)
+
 ### Shell completion
 
 `claudep` can print its own completion for **zsh** or **bash** — it completes
