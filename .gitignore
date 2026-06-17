@@ -1,0 +1,4 @@
+# nothing to build; ignore common local cruft
+*.swp
+*.bak
+.DS_Store

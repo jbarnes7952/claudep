@@ -1,0 +1,312 @@
+#!/usr/bin/env bash
+#
+# claudep — Claude profile launcher/manager.
+#
+# A "profile" is a complete CLAUDE_CONFIG_DIR (its own login, settings, plugins,
+# mcp, history, per-project state). This tool lists/creates/sets/deletes profiles
+# under $CLAUDE_PROFILE_DIR and launches `claude` with the chosen profile.
+#
+set -euo pipefail
+
+PROFILES_DIR="${CLAUDE_PROFILE_DIR:-$HOME/.claude_profiles}"
+MAIN_CONFIG="${CLAUDE_CONFIG_DIR_MAIN:-$HOME/.claude}"
+DEFAULT_FILE="$PROFILES_DIR/.default"
+
+# Files/dirs copied when seeding from an existing config (missing ones skipped).
+# Covers config + all user customization: agents, skills, commands, plugins, etc.
+SEED_INCLUDE=(
+  settings.json settings.local.json statusline.sh CLAUDE.md mcp.json .claude.json
+  agents skills commands plugins output-styles hooks
+)
+
+DRY_RUN=0
+
+# ---------- output helpers ----------
+err()  { printf '\033[31m%s\033[0m\n' "$*" >&2; }
+warn() { printf '\033[33m%s\033[0m\n' "$*" >&2; }
+info() { printf '%s\n' "$*" >&2; }
+die()  { err "$*"; exit 1; }
+
+usage() {
+  cat <<'EOF'
+claudep — Claude profile launcher/manager
+
+LAUNCH
+  claudep                 launch the default profile, or open the picker if none
+  claudep <name>          launch a specific profile
+  claudep -p, --pick      always open the fzf picker, then launch
+  claudep [<name>] -- ... forward args after -- to claude
+                          (args after a profile name are also forwarded)
+  claudep -n, --dry-run   print the command instead of launching (for testing)
+
+MANAGE
+  claudep create|new <name>     create a profile (prompts for seed source)
+  claudep set <name>            set the default profile
+  claudep unset                 clear the default profile
+  claudep list|ls               list profiles ( * default, -> active )
+  claudep delete|rm <name>      delete a profile (asks to confirm)
+  claudep rename|mv <old> <new> rename a profile
+  claudep current               show the active/default profile
+  claudep path [<name>]         print a profile's directory (default if omitted)
+  claudep help|-h|--help        this help
+
+ENV
+  CLAUDE_PROFILE_DIR     profiles root   (default ~/.claude_profiles)
+  CLAUDE_CONFIG_DIR_MAIN seed source     (default ~/.claude)
+EOF
+}
+
+# ---------- validation / lookup ----------
+validate_name() {
+  local name="$1"
+  [[ -n "$name" ]]                 || die "profile name is empty"
+  [[ "$name" != "." && "$name" != ".." ]] || die "invalid profile name: $name"
+  [[ "$name" =~ ^[A-Za-z0-9._-]+$ ]] || die "invalid profile name: '$name' (allowed: A-Z a-z 0-9 . _ -)"
+}
+
+profile_dir()    { printf '%s/%s' "$PROFILES_DIR" "$1"; }
+profile_exists() { [[ -d "$(profile_dir "$1")" ]]; }
+
+get_default() { [[ -f "$DEFAULT_FILE" ]] && cat "$DEFAULT_FILE" || true; }
+
+list_names() {
+  [[ -d "$PROFILES_DIR" ]] || return 0
+  find "$PROFILES_DIR" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' 2>/dev/null | sort
+}
+
+# ---------- commands ----------
+list_profiles() {
+  local def active names
+  def="$(get_default)"
+  active=""
+  [[ -n "${CLAUDE_CONFIG_DIR:-}" ]] && active="$(basename "$CLAUDE_CONFIG_DIR")"
+  names="$(list_names)"
+  if [[ -z "$names" ]]; then
+    info "no profiles in $PROFILES_DIR — create one with: claudep create <name>"
+    return 0
+  fi
+  local n mark
+  while IFS= read -r n; do
+    mark="  "
+    [[ "$n" == "$def" ]]    && mark="* "
+    [[ "$n" == "$active" ]] && mark="->"
+    printf '%s %s\n' "$mark" "$n"
+  done <<< "$names"
+}
+
+set_default() {
+  local name="${1:-}"; validate_name "$name"
+  profile_exists "$name" || die "no such profile: $name"
+  mkdir -p "$PROFILES_DIR"
+  printf '%s\n' "$name" > "$DEFAULT_FILE"
+  info "default profile set to '$name'"
+}
+
+unset_default() {
+  rm -f "$DEFAULT_FILE"
+  info "default profile cleared"
+}
+
+current_profile() {
+  local def active
+  if [[ -n "${CLAUDE_CONFIG_DIR:-}" ]]; then
+    active="$(basename "$CLAUDE_CONFIG_DIR")"
+    printf 'active:  %s  (%s)\n' "$active" "$CLAUDE_CONFIG_DIR"
+  fi
+  def="$(get_default)"
+  if [[ -n "$def" ]]; then
+    printf 'default: %s  (%s)\n' "$def" "$(profile_dir "$def")"
+  else
+    printf 'default: (none)\n'
+  fi
+}
+
+profile_path() {
+  local name="${1:-$(get_default)}"
+  [[ -n "$name" ]] || die "no default profile set; pass a name"
+  validate_name "$name"
+  profile_exists "$name" || die "no such profile: $name"
+  printf '%s\n' "$(profile_dir "$name")"
+}
+
+delete_profile() {
+  local name="${1:-}"; validate_name "$name"
+  profile_exists "$name" || die "no such profile: $name"
+  local dir; dir="$(profile_dir "$name")"
+  printf 'Delete profile "%s" (%s)? [y/N] ' "$name" "$dir" >&2
+  local ans; read -r ans
+  [[ "$ans" =~ ^[Yy]$ ]] || { info "aborted"; return 0; }
+  rm -rf "$dir"
+  [[ "$(get_default)" == "$name" ]] && unset_default
+  info "deleted '$name'"
+}
+
+rename_profile() {
+  local old="${1:-}" new="${2:-}"
+  validate_name "$old"; validate_name "$new"
+  profile_exists "$old" || die "no such profile: $old"
+  ! profile_exists "$new" || die "profile already exists: $new"
+  mv "$(profile_dir "$old")" "$(profile_dir "$new")"
+  [[ "$(get_default)" == "$old" ]] && printf '%s\n' "$new" > "$DEFAULT_FILE"
+  info "renamed '$old' -> '$new'"
+}
+
+# Copy curated config files from $1 into $2; prompt about credentials.
+seed_profile() {
+  local src="$1" dest="$2" item
+  [[ -d "$src" ]] || die "seed source not found: $src"
+  for item in "${SEED_INCLUDE[@]}"; do
+    [[ -e "$src/$item" ]] && cp -a "$src/$item" "$dest/" 2>/dev/null || true
+  done
+  # The default config dir keeps .claude.json at $HOME (legacy); custom dirs keep
+  # it inside. Fall back to the home-level copy when seeding from main.
+  if [[ ! -e "$dest/.claude.json" && -f "$HOME/.claude.json" && "$src" == "$MAIN_CONFIG" ]]; then
+    cp -a "$HOME/.claude.json" "$dest/" 2>/dev/null || true
+  fi
+  if [[ -f "$src/.credentials.json" ]]; then
+    printf 'Copy login (.credentials.json) from %s? [y/N] ' "$src" >&2
+    local ans; read -r ans
+    if [[ "$ans" =~ ^[Yy]$ ]]; then
+      cp -a "$src/.credentials.json" "$dest/"
+      info "credentials copied — profile shares that login"
+    else
+      info "credentials NOT copied — profile will log in on first launch"
+    fi
+  fi
+}
+
+create_profile() {
+  local name="${1:-}"; validate_name "$name"
+  ! profile_exists "$name" || die "profile already exists: $name"
+  local dest; dest="$(profile_dir "$name")"
+
+  info "Seed new profile '$name' from:"
+  info "  1) empty            (fresh login on first launch)"
+  info "  2) main config      ($MAIN_CONFIG)"
+  info "  3) clone a profile"
+  printf 'choice [1]: ' >&2
+  local choice; read -r choice
+  choice="${choice:-1}"
+
+  mkdir -p "$dest"
+  case "$choice" in
+    1) : ;;
+    2) seed_profile "$MAIN_CONFIG" "$dest" ;;
+    3)
+      local names; names="$(list_names)"
+      [[ -n "$names" ]] || { rmdir "$dest"; die "no existing profiles to clone"; }
+      local src
+      if command -v fzf >/dev/null 2>&1; then
+        src="$(printf '%s\n' "$names" | fzf --prompt='clone from> ' --height=40% --reverse || true)"
+      else
+        info "existing profiles:"; printf '  %s\n' $names
+        printf 'clone from: ' >&2; read -r src
+      fi
+      [[ -n "$src" ]] || { rmdir "$dest"; die "no source selected"; }
+      profile_exists "$src" || { rmdir "$dest"; die "no such profile: $src"; }
+      seed_profile "$(profile_dir "$src")" "$dest"
+      ;;
+    *) rmdir "$dest"; die "invalid choice: $choice" ;;
+  esac
+  info "created profile '$name' at $dest"
+}
+
+# ---------- picker ----------
+pick_profile() {
+  local names def
+  names="$(list_names)"
+  [[ -n "$names" ]] || { err "no profiles in $PROFILES_DIR — create one: claudep create <name>"; return 1; }
+  def="$(get_default)"
+
+  local preview='
+    d="'"$PROFILES_DIR"'/{}"
+    echo "dir: $d"
+    if [ -f "$d/.credentials.json" ]; then echo "login: present"; else echo "login: NONE (will prompt)"; fi
+    echo "size: $(du -sh "$d" 2>/dev/null | cut -f1)"
+    echo
+    if [ -f "$d/settings.json" ]; then echo "settings.json:"; head -20 "$d/settings.json"; fi
+  '
+  local args=(--prompt='claude profile> ' --height=60% --reverse
+              --header='enter=launch   ( * default )'
+              --preview="$preview" --preview-window=right:50%:wrap)
+  [[ -n "$def" ]] && args+=(--query="$def")
+
+  printf '%s\n' "$names" | fzf "${args[@]}"
+}
+
+# ---------- launch ----------
+run_profile() {
+  local pick=0 name="" forward=()
+  # Parse launch args: -p/--pick, optional name, then passthrough (after name or --).
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      -p|--pick) pick=1; shift ;;
+      --) shift; forward+=("$@"); break ;;
+      -*) forward+=("$@"); break ;;   # a flag with no name -> passthrough to claude
+      *)  name="$1"; shift; forward+=("$@"); break ;;
+    esac
+  done
+
+  if [[ -z "$name" ]]; then
+    if [[ $pick -eq 0 ]]; then
+      name="$(get_default)"
+    fi
+    if [[ -z "$name" ]]; then
+      name="$(pick_profile)" || exit 1
+      [[ -n "$name" ]] || { info "no profile selected"; exit 1; }
+    fi
+  fi
+
+  validate_name "$name"
+  if ! profile_exists "$name"; then
+    err "no such profile: $name"
+    printf 'Create it now? [y/N] ' >&2
+    local ans; read -r ans
+    [[ "$ans" =~ ^[Yy]$ ]] || exit 1
+    create_profile "$name"
+  fi
+
+  local dir; dir="$(profile_dir "$name")"
+  if [[ $DRY_RUN -eq 1 ]]; then
+    printf 'CLAUDE_CONFIG_DIR=%q claude' "$dir"
+    local a; for a in "${forward[@]}"; do printf ' %q' "$a"; done
+    printf '\n'
+    exit 0
+  fi
+  info "launching profile '$name'"
+  exec env CLAUDE_CONFIG_DIR="$dir" claude "${forward[@]}"
+}
+
+# ---------- dependency check ----------
+check_deps() {
+  command -v claude >/dev/null 2>&1 || die "'claude' not found on PATH"
+  command -v fzf    >/dev/null 2>&1 || warn "'fzf' not found — picker disabled; pass a profile name"
+}
+
+# ---------- dispatch ----------
+main() {
+  # Pull out -n/--dry-run, but stop at `--` so passthrough args are untouched.
+  local args=() a seen_ddash=0
+  for a in "$@"; do
+    if [[ $seen_ddash -eq 0 && "$a" == "--" ]]; then seen_ddash=1; args+=("$a"); continue; fi
+    if [[ $seen_ddash -eq 0 && ( "$a" == "-n" || "$a" == "--dry-run" ) ]]; then DRY_RUN=1; continue; fi
+    args+=("$a")
+  done
+  set -- ${args[@]+"${args[@]}"}
+
+  local cmd="${1:-}"
+  case "$cmd" in
+    create|new)    shift; check_deps; create_profile "$@" ;;
+    set)           shift; set_default "$@" ;;
+    unset)         shift; unset_default ;;
+    list|ls)       shift; list_profiles ;;
+    delete|rm)     shift; delete_profile "$@" ;;
+    rename|mv)     shift; rename_profile "$@" ;;
+    current)       shift; current_profile ;;
+    path)          shift; profile_path "$@" ;;
+    help|-h|--help) usage ;;
+    *)             check_deps; run_profile "$@" ;;
+  esac
+}
+
+main "$@"
