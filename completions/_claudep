@@ -28,7 +28,7 @@ _claudep() {
 
   _arguments -C \
     '(-p --pick)'{-p,--pick}'[always open the fzf picker]' \
-    '(-n --dry-run)'{-n,--dry-run}'[print the command instead of launching]' \
+    '--dry-run[print the command instead of launching]' \
     '(-h --help)'{-h,--help}'[show help]' \
     '1: :->cmd' \
     '*:: :->args' \

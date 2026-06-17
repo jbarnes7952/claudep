@@ -16,13 +16,20 @@ The entire program is **`claudep`** (one file). There is no build step.
 
 - `$CLAUDE_PROFILE_DIR` (default `~/.claude_profiles`) — profiles root. Each profile is
   a subdirectory used directly as `CLAUDE_CONFIG_DIR`.
-- `$CLAUDE_PROFILE` — per-shell default profile name. There is **no** on-disk default
-  file; `get_default` reads this env var. `set`/`unset` print shell code (`export`/
-  `unset`) on stdout, and the `shell-init` wrapper `eval`s it so the parent shell
-  updates (a subprocess can't mutate its parent's environment). Bare `claudep` with
-  `CLAUDE_PROFILE` unset and no name falls back to launching `$CLAUDE_CONFIG_DIR_MAIN`.
+- `$CLAUDE_CONFIG_DIR` — per-shell default profile path. There is **no** on-disk default
+  file; `get_default` reads this env var (returning the basename only when the path is
+  directly under `PROFILES_DIR`). `set`/`unset` print shell code (`export`/`unset`) on
+  stdout with the full profile path, and the `shell-init` wrapper `eval`s it so the
+  parent shell updates (a subprocess can't mutate its parent's environment). Bare
+  `claudep` with `CLAUDE_CONFIG_DIR` unset (or set outside `PROFILES_DIR`) falls back to
+  launching `$CLAUDE_CONFIG_DIR_MAIN`.
 - `$CLAUDE_CONFIG_DIR_MAIN` (default `~/.claude`) — seed source for "main config".
 - Launch is `exec env CLAUDE_CONFIG_DIR=<dir> claude <forwarded args>`.
+- A leading `/slash-command` is forwarded as the claude prompt (an unquoted multi-word
+  prompt is rejoined into one arg up to the first flag). `autoname()` then defaults a
+  `-n <session-name>` for commands listed in the profile's `claudep.session-names` data
+  file — only when no name was given. claudep core carries no per-skill knowledge; all of
+  it lives in that per-profile file.
 
 ## Conventions
 
@@ -42,17 +49,19 @@ The entire program is **`claudep`** (one file). There is no build step.
 - **Validate profile names** with `validate_name` (allow `[A-Za-z0-9._-]`, reject `/`,
   empty, `.`/`..`) before any filesystem op.
 - **Dispatch:** reserved first-token words are subcommands; anything else is a launch.
-  Preserve `claude` arg passthrough — args after a profile name or after `--` are
-  forwarded verbatim.
-- **`--dry-run`/`-n`** must print, not execute. It is stripped before `--` only, so
-  passthrough args are never swallowed.
+  Preserve `claude` arg passthrough — args after a profile name, after `--`, or a leading
+  `/slash-command` are forwarded to claude (profile names can't start with `/`).
+- **`--dry-run`** must print, not execute. It is harvested only from the *leading flag
+  region* (it stops at the first `--`, subcommand, profile name, or `/slash-command`), so
+  claude's own flags — including `-n`/`--name` — are never swallowed. There is no `-n`
+  short alias for `--dry-run` (it collided with claude's `--name`).
 
 ### Seeding rules (important)
 
 When changing what `create` copies, edit `SEED_INCLUDE`. Rules to preserve:
 
 - Copy config + customization: `settings*.json`, `statusline.sh`, `CLAUDE.md`,
-  `mcp.json`, `.claude.json`, and dirs `agents/ skills/ commands/ plugins/
+  `mcp.json`, `.claude.json`, `env.sh`, and dirs `agents/ skills/ commands/ plugins/
   output-styles/ hooks/`. Missing entries are skipped silently.
 - **Never** copy bulky/per-machine state: `projects/`, `sessions/`, `history.jsonl`,
   `file-history/`, `cache/`, `backups/`, `debug/`, `paste-cache/`, `downloads/`.
@@ -74,11 +83,11 @@ bash -n ./claudep                         # syntax check
 printf '1\n'   | ./claudep create empty   # seed: empty
 printf '2\nN\n'| ./claudep create main    # seed: main config, no creds
 ./claudep list
-./claudep set empty                       # prints `export CLAUDE_PROFILE=empty`
+./claudep set empty                       # prints `export CLAUDE_CONFIG_DIR=~/.../empty`
 eval "$(./claudep set empty)"             # actually set it for this shell
-./claudep -n                              # dry-run launch CLAUDE_PROFILE
-CLAUDE_PROFILE= ./claudep -n              # dry-run with none set -> main config
-./claudep -n main --resume                # dry-run + passthrough
+./claudep --dry-run                       # dry-run launch CLAUDE_CONFIG_DIR profile
+CLAUDE_CONFIG_DIR= ./claudep --dry-run    # dry-run with none set -> main config
+./claudep --dry-run main --resume         # dry-run + passthrough
 ./claudep shell-init bash                 # print the set/unset wrapper
 ./claudep rename empty work
 printf 'y\n'   | ./claudep delete work

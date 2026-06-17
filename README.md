@@ -40,8 +40,8 @@ ln -s ~/repos/claudep/claudep ~/.local/bin/claudep   # symlink keeps it updatabl
 
 ### Shell integration (recommended)
 
-The default profile is per-shell, held in `$CLAUDE_PROFILE`. Because a subprocess can't
-change its parent shell's environment, `claudep set`/`unset` only *print* the
+The default profile is per-shell, held in `$CLAUDE_CONFIG_DIR`. Because a subprocess
+can't change its parent shell's environment, `claudep set`/`unset` only *print* the
 `export`/`unset` line — a small wrapper function evaluates it so your current shell
 actually updates. Add this to your `~/.zshrc` or `~/.bashrc`:
 
@@ -50,10 +50,10 @@ eval "$(claudep shell-init)"
 ```
 
 Then open a new shell (or `exec $SHELL`), and `claudep set <name>` / `claudep unset`
-will update `$CLAUDE_PROFILE` live. Without the wrapper everything still works — you'd
-just run `eval "$(claudep set <name>)"` yourself, or `export CLAUDE_PROFILE=<name>`
-directly. (`claudep shell-init [bash|zsh]` accepts an explicit shell; the wrapper text
-is identical for both.)
+will update `$CLAUDE_CONFIG_DIR` live. Without the wrapper everything still works — you'd
+just run `eval "$(claudep set <name>)"` yourself, or
+`export CLAUDE_CONFIG_DIR=~/.claude_profiles/<name>` directly. (`claudep shell-init
+[bash|zsh]` accepts an explicit shell; the wrapper text is identical for both.)
 
 ### Shell completion
 
@@ -95,21 +95,55 @@ claudep completions bash > ~/.local/share/bash-completion/completions/claudep
 ### Launch
 
 ```bash
-claudep                  # launch $CLAUDE_PROFILE, or the main config if it's unset
-claudep <name>           # launch a specific profile
-claudep -p, --pick       # always open the fzf picker, then launch
-claudep <name> --resume  # extra args are forwarded to claude
-claudep -- <args>        # everything after -- is forwarded to claude
-claudep -n, --dry-run    # print the command instead of launching (handy for testing)
+claudep                      # launch $CLAUDE_CONFIG_DIR profile, or the main config if unset
+claudep <name>               # launch a specific profile
+claudep -p, --pick           # always open the fzf picker, then launch
+claudep <name> --resume      # extra args are forwarded to claude
+claudep /slash-command ...   # a leading /slash-command is forwarded to claude as the prompt
+claudep -- <args>            # everything after -- is forwarded to claude verbatim
+claudep [<name>] --ticket <id>  # find or create a named session for ticket <id>,
+                                # then run /analyze-ticket <id>
+claudep --dry-run            # print the command instead of launching (handy for testing)
 ```
+
+### Slash-command passthrough
+
+A first argument that starts with `/` is treated as a claude prompt, not a profile name
+(profile names can't start with `/`). An unquoted multi-word prompt is rejoined into a
+single argument up to the first flag, so these are equivalent:
+
+```bash
+claudep /analyze-ticket 1234 -n mysession      # rejoined to one prompt arg
+claudep "/analyze-ticket 1234" -n mysession     # explicit quoting
+```
+
+Everything from the first flag onward (e.g. `-n mysession`) is forwarded to claude
+untouched. Use `--` if you ever want the args passed through with no rejoining.
+
+### Session auto-naming (`claudep.session-names`)
+
+A profile may include a `claudep.session-names` file mapping slash commands to a default
+session name. When you launch a listed command **without** your own `-n`/`--name`,
+claudep appends `-n <expanded-name>`. The file is plain data (never executed); claudep
+core has no per-skill knowledge — all of it lives here, per profile.
+
+```
+# <slash-command>          <session-name-template>   ({1} = first arg after the command)
+/analyze-ticket            ticket-ID-{1}
+/analyze-ticket-quick      ticket-ID-{1}
+```
+
+With that file, `claudep /analyze-ticket 1234` launches `claude /analyze-ticket 1234 -n
+ticket-ID-1234`. A command not listed (or a profile with no such file) is left untouched,
+and your explicit `-n`/`--name` always wins.
 
 ### Manage
 
 ```bash
 claudep create|new <name>      # create a profile (prompts for a seed source)
-claudep set <name>             # set this shell's default profile (CLAUDE_PROFILE)
+claudep set <name>             # set this shell's default profile (CLAUDE_CONFIG_DIR)
 claudep unset                  # clear this shell's default profile
-claudep list|ls                # list profiles ( * = default, -> = active )
+claudep list|ls                # list profiles ( * = active CLAUDE_CONFIG_DIR )
 claudep delete|rm <name>       # delete a profile (asks to confirm)
 claudep rename|mv <old> <new>  # rename a profile
 claudep current                # show the active/default profile
@@ -122,7 +156,7 @@ claudep help                   # full help
 ### Inspecting a profile
 
 `claudep inspect [<name>]` shows what a profile has installed — skills, agents, MCP
-servers, and plugins (defaults to `$CLAUDE_PROFILE` like `path`):
+servers, and plugins (defaults to the current `$CLAUDE_CONFIG_DIR` profile like `path`):
 
 ```bash
 claudep inspect work                   # human-readable summary
@@ -136,19 +170,24 @@ when it's available — without `jq`, the human view notes it and `--json` error
 
 ### Default profile (per shell)
 
-The default profile is **per-shell**, held in the `CLAUDE_PROFILE` environment
-variable — so different terminals can default to different profiles at once. Because a
-subprocess can't change its parent shell's environment, `set`/`unset` work through a
-small shell wrapper. Add this to your `~/.bashrc` or `~/.zshrc`:
+The default profile is **per-shell**, held in `CLAUDE_CONFIG_DIR` — so different
+terminals can default to different profiles at once. Because a subprocess can't change
+its parent shell's environment, `set`/`unset` work through a small shell wrapper. Add
+this to your `~/.bashrc` or `~/.zshrc`:
 
 ```bash
 eval "$(claudep shell-init)"
 ```
 
-Then `claudep set <name>` and `claudep unset` update `CLAUDE_PROFILE` in your current
-shell. Without the wrapper, `claudep set <name>` just prints `export CLAUDE_PROFILE=<name>`
-for you to `eval` or copy. Running bare `claudep` with `CLAUDE_PROFILE` unset launches the
-main config (`~/.claude`).
+Then `claudep set <name>` and `claudep unset` update `CLAUDE_CONFIG_DIR` in your current
+shell. Without the wrapper, `claudep set <name>` just prints
+`export CLAUDE_CONFIG_DIR=~/.claude_profiles/<name>` for you to `eval` or copy. Running
+bare `claudep` with `CLAUDE_CONFIG_DIR` unset (or set outside `$CLAUDE_PROFILE_DIR`)
+launches the main config (`~/.claude`).
+
+A nice side-effect: because `claude` itself reads `CLAUDE_CONFIG_DIR` natively, running
+`claude` directly (without the `claudep` wrapper) will also use the active profile once
+you've done `claudep set <name>`.
 
 ### Creating a profile
 
@@ -169,7 +208,7 @@ When seeding from an existing config, it asks whether to copy the login
 #### What gets copied when seeding
 
 Copied (when present): `settings.json`, `settings.local.json`, `statusline.sh`,
-`CLAUDE.md`, `mcp.json`, `.claude.json`, and the customization dirs `agents/`,
+`CLAUDE.md`, `mcp.json`, `.claude.json`, `env.sh`, and the customization dirs `agents/`,
 `skills/`, `commands/`, `plugins/`, `output-styles/`, `hooks/`.
 
 **Not** copied: `.credentials.json` (prompted separately), and bulky/per-machine state
@@ -184,15 +223,18 @@ Copied (when present): `settings.json`, `settings.local.json`, `statusline.sh`,
 
 - Profiles live under `$CLAUDE_PROFILE_DIR` (default `~/.claude_profiles`); each profile
   is a subdirectory used directly as `CLAUDE_CONFIG_DIR`.
-- The default profile is per-shell, held in the `CLAUDE_PROFILE` env var (see above);
-  there's no shared on-disk default, so each terminal can run a different profile.
+- The default profile is per-shell, held in `CLAUDE_CONFIG_DIR` (see above); there's no
+  shared on-disk default, so each terminal can run a different profile.
+- If a profile dir contains `env.sh`, it is sourced before launching claude. Use it for
+  pre-launch env vars (Bedrock config, API keys) that must be in the process environment
+  before claude starts — things that won't work in `settings.json`'s `env` block.
 - Launching runs: `exec env CLAUDE_CONFIG_DIR=<profile dir> claude <forwarded args>`.
 
 ## Configuration
 
 | Variable                 | Default              | Purpose                                  |
 | ------------------------ | -------------------- | ---------------------------------------- |
-| `CLAUDE_PROFILE`         | _(unset)_            | Default profile name for the current shell |
+| `CLAUDE_CONFIG_DIR`      | _(unset)_            | Active profile path for the current shell (set via `claudep set`) |
 | `CLAUDE_PROFILE_DIR`     | `~/.claude_profiles` | Where profiles are stored                |
 | `CLAUDE_CONFIG_DIR_MAIN` | `~/.claude`          | Seed source for "main config"            |
 

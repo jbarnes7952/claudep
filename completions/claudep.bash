@@ -32,7 +32,7 @@ _claudep() {
   fi
 
   local cmds="create new set unset list ls delete rm rename mv current path inspect completions shell-init help"
-  local flags="-p --pick -n --dry-run -h --help"
+  local flags="-p --pick --dry-run -h --help --ticket"
 
   # Find the first non-flag word (the subcommand or profile name) and its index.
   local i cmd="" cmd_idx=0
