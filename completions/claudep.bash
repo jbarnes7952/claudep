@@ -2,14 +2,11 @@
 #
 # Install: source this file from ~/.bashrc, e.g.
 #
-#     source ~/repos/claudep/completions/claudep.bash
+#     source <(claudep completions bash)
 #
-# or drop/symlink it into your bash-completion dir:
+# or write it into a bash-completion dir (loaded on demand):
 #
-#     ln -s ~/repos/claudep/completions/claudep.bash \
-#           /etc/bash_completion.d/claudep            # system-wide, or
-#     ln -s ~/repos/claudep/completions/claudep.bash \
-#           ~/.local/share/bash-completion/completions/claudep   # per-user
+#     claudep completions bash > ~/.local/share/bash-completion/completions/claudep
 #
 
 # Print existing profile names from the profiles root.
@@ -34,7 +31,7 @@ _claudep() {
     cword=$COMP_CWORD
   fi
 
-  local cmds="create new set unset list ls delete rm rename mv current path help"
+  local cmds="create new set unset list ls delete rm rename mv current path completions help"
   local flags="-p --pick -n --dry-run -h --help"
 
   # Find the first non-flag word (the subcommand or profile name) and its index.
@@ -65,6 +62,9 @@ _claudep() {
       ;;
     rename|mv)
       (( operand == 1 )) && COMPREPLY=( $(compgen -W "$(_claudep_profiles)" -- "$cur") )
+      ;;
+    completions)
+      (( operand == 1 )) && COMPREPLY=( $(compgen -W "bash zsh" -- "$cur") )
       ;;
     create|new|unset|list|ls|current|help)
       ;;                            # no further completion

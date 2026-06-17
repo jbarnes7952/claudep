@@ -73,11 +73,26 @@ rm -rf "$(dirname "$CLAUDE_PROFILE_DIR")"
 Always `bash -n ./claudep` after edits, and run a dry-run launch — never let a test
 touch `~/.claude` or `~/.claude_profiles`.
 
+## Completions
+
+`claudep completions [bash|zsh]` prints a completion script (embedded as heredocs in
+`print_completion_bash`/`print_completion_zsh`). These embedded scripts are the **single
+source of truth**; the files under `completions/` are generated from them:
+
+```bash
+./claudep completions zsh  > completions/_claudep
+./claudep completions bash > completions/claudep.bash
+```
+
+After changing subcommands/flags, update the embedded heredocs, then regenerate the
+`completions/` files so they stay byte-identical.
+
 ## When you change behavior
 
 Keep docs in sync in the same change:
 
-- New flag/subcommand → update `usage()` **and** `README.md`.
+- New flag/subcommand → update `usage()`, the embedded completions, the regenerated
+  `completions/` files, **and** `README.md`.
 - New env var → update the tables in `README.md` and the "Layout & key facts" above.
 - Changed seeding rules → update `SEED_INCLUDE`, the README "What gets copied" section,
   and the seeding rules above.

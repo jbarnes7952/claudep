@@ -38,14 +38,15 @@ ln -s ~/repos/claudep/claudep ~/.local/bin/claudep   # symlink keeps it updatabl
 
 ### Shell completion
 
-Completions for **zsh** and **bash** live in `completions/`. Both complete
+`claudep` can print its own completion for **zsh** or **bash** — it completes
 subcommands, flags, and your live profile names (read from `$CLAUDE_PROFILE_DIR`).
+`claudep completions` with no argument detects the shell from `$SHELL`.
 
-**zsh** — put `completions/_claudep` on your `$fpath`:
+**zsh** — write it onto your `$fpath`:
 
 ```bash
 mkdir -p ~/.zsh/completions
-ln -s ~/repos/claudep/completions/_claudep ~/.zsh/completions/_claudep
+claudep completions zsh > ~/.zsh/completions/_claudep
 ```
 
 and in `~/.zshrc`, before `compinit`:
@@ -58,15 +59,17 @@ autoload -Uz compinit && compinit
 **bash** — source it from `~/.bashrc`:
 
 ```bash
-source ~/repos/claudep/completions/claudep.bash
+source <(claudep completions bash)
 ```
 
-or symlink it into a bash-completion dir (loaded on demand):
+or write it into a bash-completion dir (loaded on demand):
 
 ```bash
-ln -s ~/repos/claudep/completions/claudep.bash \
-      ~/.local/share/bash-completion/completions/claudep
+claudep completions bash > ~/.local/share/bash-completion/completions/claudep
 ```
+
+> The same scripts are also committed under `completions/` for browsing or for
+> package managers; they're generated from `claudep completions` output.
 
 ## Usage
 

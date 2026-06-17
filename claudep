@@ -48,6 +48,7 @@ MANAGE
   claudep rename|mv <old> <new> rename a profile
   claudep current               show the active/default profile
   claudep path [<name>]         print a profile's directory (default if omitted)
+  claudep completions [SHELL]   print shell completion (bash|zsh; defaults to $SHELL)
   claudep help|-h|--help        this help
 
 ENV
@@ -211,6 +212,196 @@ create_profile() {
   info "created profile '$name' at $dest"
 }
 
+# ---------- completions ----------
+# Print a shell completion script to stdout. Keep these in sync with the standalone
+# files under completions/ (which are generated from this output).
+print_completion_zsh() {
+  cat <<'ZSH_EOF'
+#compdef claudep
+#
+# zsh completion for claudep.
+#
+# Install: put this file (named `_claudep`) in a directory on your $fpath, e.g.
+#
+#     mkdir -p ~/.zsh/completions
+#     claudep completions zsh > ~/.zsh/completions/_claudep
+#
+# then in ~/.zshrc, before `compinit`:
+#
+#     fpath=(~/.zsh/completions $fpath)
+#     autoload -Uz compinit && compinit
+#
+
+# List existing profile names from the profiles root.
+_claudep_profiles() {
+  local profiles_dir=${CLAUDE_PROFILE_DIR:-$HOME/.claude_profiles}
+  local -a profs
+  profs=(${profiles_dir}/*(/N))   # directories only, nullglob
+  profs=(${profs:t})              # basenames
+  _describe -t profiles 'profile' profs
+}
+
+_claudep() {
+  local curcontext="$curcontext" state line
+  typeset -A opt_args
+
+  _arguments -C \
+    '(-p --pick)'{-p,--pick}'[always open the fzf picker]' \
+    '(-n --dry-run)'{-n,--dry-run}'[print the command instead of launching]' \
+    '(-h --help)'{-h,--help}'[show help]' \
+    '1: :->cmd' \
+    '*:: :->args' \
+    && return 0
+
+  case $state in
+    cmd)
+      local -a cmds
+      cmds=(
+        'create:create a profile (prompts for seed source)'
+        'new:create a profile (alias of create)'
+        'set:set the default profile'
+        'unset:clear the default profile'
+        'list:list profiles'
+        'ls:list profiles (alias of list)'
+        'delete:delete a profile'
+        'rm:delete a profile (alias of delete)'
+        'rename:rename a profile'
+        'mv:rename a profile (alias of rename)'
+        'current:show the active/default profile'
+        'path:print a profile directory'
+        'completions:print shell completion (bash|zsh)'
+        'help:show help'
+      )
+      _describe -t commands 'claudep command' cmds
+      _claudep_profiles          # bare launch: a profile name is also valid here
+      ;;
+    args)
+      case $words[1] in
+        completions)
+          (( CURRENT == 2 )) && _values 'shell' bash zsh
+          ;;
+        set|delete|rm)
+          (( CURRENT == 2 )) && _claudep_profiles
+          ;;
+        path)
+          (( CURRENT == 2 )) && _claudep_profiles   # optional profile arg
+          ;;
+        rename|mv)
+          (( CURRENT == 2 )) && _claudep_profiles   # old name; new name is free text
+          ;;
+        create|new|unset|list|ls|current|help)
+          ;;                                          # no further completion
+        *)
+          _default                                    # launch form: forward to claude (files)
+          ;;
+      esac
+      ;;
+  esac
+}
+
+_claudep "$@"
+ZSH_EOF
+}
+
+print_completion_bash() {
+  cat <<'BASH_EOF'
+# bash completion for claudep.
+#
+# Install: source this file from ~/.bashrc, e.g.
+#
+#     source <(claudep completions bash)
+#
+# or write it into a bash-completion dir (loaded on demand):
+#
+#     claudep completions bash > ~/.local/share/bash-completion/completions/claudep
+#
+
+# Print existing profile names from the profiles root.
+_claudep_profiles() {
+  local dir="${CLAUDE_PROFILE_DIR:-$HOME/.claude_profiles}" p
+  for p in "$dir"/*/; do
+    [[ -d "$p" ]] || continue
+    p="${p%/}"
+    printf '%s\n' "${p##*/}"
+  done
+}
+
+_claudep() {
+  COMPREPLY=()
+  local cur prev words cword
+  if declare -F _get_comp_words_by_ref >/dev/null 2>&1; then
+    _get_comp_words_by_ref -n : cur prev words cword
+  else
+    cur="${COMP_WORDS[COMP_CWORD]}"
+    prev="${COMP_WORDS[COMP_CWORD-1]}"
+    words=("${COMP_WORDS[@]}")
+    cword=$COMP_CWORD
+  fi
+
+  local cmds="create new set unset list ls delete rm rename mv current path completions help"
+  local flags="-p --pick -n --dry-run -h --help"
+
+  # Find the first non-flag word (the subcommand or profile name) and its index.
+  local i cmd="" cmd_idx=0
+  for (( i=1; i < cword; i++ )); do
+    case "${words[i]}" in
+      -*) ;;                       # skip flags
+      *) cmd="${words[i]}"; cmd_idx=$i; break ;;
+    esac
+  done
+
+  # No subcommand/profile chosen yet: offer commands, flags, and profile names.
+  if [[ -z "$cmd" ]]; then
+    if [[ "$cur" == -* ]]; then
+      COMPREPLY=( $(compgen -W "$flags" -- "$cur") )
+    else
+      COMPREPLY=( $(compgen -W "$cmds $(_claudep_profiles)" -- "$cur") )
+    fi
+    return 0
+  fi
+
+  # Position of the current word relative to the subcommand (1 = first operand).
+  local operand=$(( cword - cmd_idx ))
+
+  case "$cmd" in
+    set|delete|rm|path)
+      (( operand == 1 )) && COMPREPLY=( $(compgen -W "$(_claudep_profiles)" -- "$cur") )
+      ;;
+    rename|mv)
+      (( operand == 1 )) && COMPREPLY=( $(compgen -W "$(_claudep_profiles)" -- "$cur") )
+      ;;
+    completions)
+      (( operand == 1 )) && COMPREPLY=( $(compgen -W "bash zsh" -- "$cur") )
+      ;;
+    create|new|unset|list|ls|current|help)
+      ;;                            # no further completion
+    *)
+      # Launch form (cmd is a profile name): args forward to claude -> complete files.
+      COMPREPLY=( $(compgen -f -- "$cur") )
+      ;;
+  esac
+
+  if declare -F __ltrim_colon_completions >/dev/null 2>&1; then
+    __ltrim_colon_completions "$cur"
+  fi
+  return 0
+}
+
+complete -F _claudep claudep
+BASH_EOF
+}
+
+completions_cmd() {
+  local shell="${1:-}"
+  [[ -n "$shell" ]] || shell="$(basename "${SHELL:-}")"
+  case "$shell" in
+    zsh)  print_completion_zsh ;;
+    bash) print_completion_bash ;;
+    "")   die "could not detect shell; usage: claudep completions [bash|zsh]" ;;
+    *)    die "unsupported shell: $shell (usage: claudep completions [bash|zsh])" ;;
+  esac
+}
+
 # ---------- picker ----------
 pick_profile() {
   local names def
@@ -304,6 +495,7 @@ main() {
     rename|mv)     shift; rename_profile "$@" ;;
     current)       shift; current_profile ;;
     path)          shift; profile_path "$@" ;;
+    completions)   shift; completions_cmd "$@" ;;
     help|-h|--help) usage ;;
     *)             check_deps; run_profile "$@" ;;
   esac

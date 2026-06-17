@@ -5,7 +5,7 @@
 # Install: put this file (named `_claudep`) in a directory on your $fpath, e.g.
 #
 #     mkdir -p ~/.zsh/completions
-#     ln -s ~/repos/claudep/completions/_claudep ~/.zsh/completions/_claudep
+#     claudep completions zsh > ~/.zsh/completions/_claudep
 #
 # then in ~/.zshrc, before `compinit`:
 #
@@ -50,6 +50,7 @@ _claudep() {
         'mv:rename a profile (alias of rename)'
         'current:show the active/default profile'
         'path:print a profile directory'
+        'completions:print shell completion (bash|zsh)'
         'help:show help'
       )
       _describe -t commands 'claudep command' cmds
@@ -57,6 +58,9 @@ _claudep() {
       ;;
     args)
       case $words[1] in
+        completions)
+          (( CURRENT == 2 )) && _values 'shell' bash zsh
+          ;;
         set|delete|rm)
           (( CURRENT == 2 )) && _claudep_profiles
           ;;
