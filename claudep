@@ -404,6 +404,10 @@ completions_cmd() {
 
 # ---------- picker ----------
 pick_profile() {
+  command -v fzf >/dev/null 2>&1 || {
+    err "'fzf' is required for the picker — install fzf, or launch by name: claudep <name>"
+    return 1
+  }
   local names def
   names="$(list_names)"
   [[ -n "$names" ]] || { err "no profiles in $PROFILES_DIR — create one: claudep create <name>"; return 1; }
