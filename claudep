@@ -190,13 +190,14 @@ create_profile() {
   local choice; read -r choice
   choice="${choice:-1}"
 
-  mkdir -p "$dest"
+  # Resolve the seed source BEFORE creating $dest, so the clone branch's
+  # "no profiles" check (and fzf list) never sees the profile being created.
   case "$choice" in
-    1) : ;;
-    2) seed_profile "$MAIN_CONFIG" "$dest" ;;
+    1) mkdir -p "$dest" ;;
+    2) mkdir -p "$dest"; seed_profile "$MAIN_CONFIG" "$dest" ;;
     3)
       local names; names="$(list_names)"
-      [[ -n "$names" ]] || { rmdir "$dest"; die "no existing profiles to clone"; }
+      [[ -n "$names" ]] || die "no existing profiles to clone"
       local src
       if command -v fzf >/dev/null 2>&1; then
         src="$(printf '%s\n' "$names" | fzf --prompt='clone from> ' --height=40% --reverse || true)"
@@ -204,11 +205,12 @@ create_profile() {
         info "existing profiles:"; printf '  %s\n' $names
         printf 'clone from: ' >&2; read -r src
       fi
-      [[ -n "$src" ]] || { rmdir "$dest"; die "no source selected"; }
-      profile_exists "$src" || { rmdir "$dest"; die "no such profile: $src"; }
+      [[ -n "$src" ]] || die "no source selected"
+      profile_exists "$src" || die "no such profile: $src"
+      mkdir -p "$dest"
       seed_profile "$(profile_dir "$src")" "$dest"
       ;;
-    *) rmdir "$dest"; die "invalid choice: $choice" ;;
+    *) die "invalid choice: $choice" ;;
   esac
   info "created profile '$name' at $dest"
 }
