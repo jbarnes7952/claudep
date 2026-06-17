@@ -64,10 +64,21 @@ _claudep() {
       (( operand == 1 )) && COMPREPLY=( $(compgen -W "$(_claudep_profiles)" -- "$cur") )
       ;;
     inspect)
+      # Check if a profile name (non-flag word) has already been given.
+      local has_profile=0 i
+      for (( i=cmd_idx+1; i < cword; i++ )); do
+        [[ "${words[i]}" != -* ]] && { has_profile=1; break; }
+      done
+      # Build list of flags not yet present on the line.
+      local avail_flags=""
+      [[ " ${words[*]} " != *" --json "* ]]           && avail_flags+=" --json"
+      [[ " ${words[*]} " != *" --expand-plugins "* ]] && avail_flags+=" --expand-plugins"
       if [[ "$cur" == -* ]]; then
-        COMPREPLY=( $(compgen -W "--json --expand-plugins" -- "$cur") )
+        COMPREPLY=( $(compgen -W "$avail_flags" -- "$cur") )
       else
-        COMPREPLY=( $(compgen -W "$(_claudep_profiles)" -- "$cur") )
+        local candidates=""
+        (( has_profile == 0 )) && candidates="$(_claudep_profiles)"
+        COMPREPLY=( $(compgen -W "$candidates $avail_flags" -- "$cur") )
       fi
       ;;
     completions|shell-init)
