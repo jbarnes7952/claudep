@@ -72,7 +72,8 @@ get_default() { [[ -f "$DEFAULT_FILE" ]] && cat "$DEFAULT_FILE" || true; }
 
 list_names() {
   [[ -d "$PROFILES_DIR" ]] || return 0
-  find "$PROFILES_DIR" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' 2>/dev/null | sort
+  # -printf is GNU-only; macOS ships BSD find. Use -exec basename for portability.
+  find "$PROFILES_DIR" -mindepth 1 -maxdepth 1 -type d -exec basename {} \; 2>/dev/null | sort
 }
 
 # ---------- commands ----------
