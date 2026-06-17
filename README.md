@@ -36,6 +36,23 @@ ln -s ~/repos/claudep/claudep ~/.local/bin/claudep   # symlink keeps it updatabl
 
 (Rename the file/symlink if you'd rather invoke it as something else.)
 
+### Shell completion (zsh)
+
+A zsh completion is in `completions/_claudep`. It completes subcommands, flags, and
+your live profile names (read from `$CLAUDE_PROFILE_DIR`). Put it on your `$fpath`:
+
+```bash
+mkdir -p ~/.zsh/completions
+ln -s ~/repos/claudep/completions/_claudep ~/.zsh/completions/_claudep
+```
+
+and in `~/.zshrc`, before `compinit`:
+
+```zsh
+fpath=(~/.zsh/completions $fpath)
+autoload -Uz compinit && compinit
+```
+
 ## Usage
 
 ### Launch

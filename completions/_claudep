@@ -1,0 +1,79 @@
+#compdef claudep
+#
+# zsh completion for claudep.
+#
+# Install: put this file (named `_claudep`) in a directory on your $fpath, e.g.
+#
+#     mkdir -p ~/.zsh/completions
+#     ln -s ~/repos/claudep/completions/_claudep ~/.zsh/completions/_claudep
+#
+# then in ~/.zshrc, before `compinit`:
+#
+#     fpath=(~/.zsh/completions $fpath)
+#     autoload -Uz compinit && compinit
+#
+
+# List existing profile names from the profiles root.
+_claudep_profiles() {
+  local profiles_dir=${CLAUDE_PROFILE_DIR:-$HOME/.claude_profiles}
+  local -a profs
+  profs=(${profiles_dir}/*(/N))   # directories only, nullglob
+  profs=(${profs:t})              # basenames
+  _describe -t profiles 'profile' profs
+}
+
+_claudep() {
+  local curcontext="$curcontext" state line
+  typeset -A opt_args
+
+  _arguments -C \
+    '(-p --pick)'{-p,--pick}'[always open the fzf picker]' \
+    '(-n --dry-run)'{-n,--dry-run}'[print the command instead of launching]' \
+    '(-h --help)'{-h,--help}'[show help]' \
+    '1: :->cmd' \
+    '*:: :->args' \
+    && return 0
+
+  case $state in
+    cmd)
+      local -a cmds
+      cmds=(
+        'create:create a profile (prompts for seed source)'
+        'new:create a profile (alias of create)'
+        'set:set the default profile'
+        'unset:clear the default profile'
+        'list:list profiles'
+        'ls:list profiles (alias of list)'
+        'delete:delete a profile'
+        'rm:delete a profile (alias of delete)'
+        'rename:rename a profile'
+        'mv:rename a profile (alias of rename)'
+        'current:show the active/default profile'
+        'path:print a profile directory'
+        'help:show help'
+      )
+      _describe -t commands 'claudep command' cmds
+      _claudep_profiles          # bare launch: a profile name is also valid here
+      ;;
+    args)
+      case $words[1] in
+        set|delete|rm)
+          (( CURRENT == 2 )) && _claudep_profiles
+          ;;
+        path)
+          (( CURRENT == 2 )) && _claudep_profiles   # optional profile arg
+          ;;
+        rename|mv)
+          (( CURRENT == 2 )) && _claudep_profiles   # old name; new name is free text
+          ;;
+        create|new|unset|list|ls|current|help)
+          ;;                                          # no further completion
+        *)
+          _default                                    # launch form: forward to claude (files)
+          ;;
+      esac
+      ;;
+  esac
+}
+
+_claudep "$@"
