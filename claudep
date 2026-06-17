@@ -467,12 +467,12 @@ run_profile() {
   local dir; dir="$(profile_dir "$name")"
   if [[ $DRY_RUN -eq 1 ]]; then
     printf 'CLAUDE_CONFIG_DIR=%q claude' "$dir"
-    local a; for a in "${forward[@]}"; do printf ' %q' "$a"; done
+    local a; for a in ${forward[@]+"${forward[@]}"}; do printf ' %q' "$a"; done
     printf '\n'
     exit 0
   fi
   info "launching profile '$name'"
-  exec env CLAUDE_CONFIG_DIR="$dir" claude "${forward[@]}"
+  exec env CLAUDE_CONFIG_DIR="$dir" claude ${forward[@]+"${forward[@]}"}
 }
 
 # ---------- dependency check ----------
